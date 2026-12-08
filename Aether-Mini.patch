@@ -1,0 +1,291 @@
+diff --git a/boards/Aether-Mini/Aether-Mini.ini b/boards/Aether-Mini/Aether-Mini.ini
+new file mode 100644
+index 0000000..2828e06
+--- /dev/null
++++ b/boards/Aether-Mini/Aether-Mini.ini
+@@ -0,0 +1,108 @@
++; PlatformIO Project Configuration File
++;
++; Aether-Mini : ESP32-S3 Super Mini (4MB flash, 2MB QSPI PSRAM)
++; Display : ST7789 1.47" 172x320 (SPI, write-only: no MISO on the panel)
++; Input   : 3 buttons (PREV / SELECT / NEXT)
++; No battery gauge -> battery indicator is hidden
++;
++; ------------------------------ PIN MAP (ESP32-S3) ------------------------------
++; Shared SPI bus (TFT + CC1101 + NRF24 + W5500)
++;   SCK=13  MOSI=12  MISO=1   (MISO is only for the radio/ethernet modules)
++; TFT      : CS=3 DC=4 RST=11 BL=2
++; Buttons  : PREV=10 SELECT=9 NEXT=8 (active LOW, internal pull-up)
++; IR       : TX=7 RX=6
++; CC1101   : CS=5  GDO0=14
++; NRF24L01 : CS=15 CE=16
++; W5500    : CS=17 INT=18 RST=21
++; PN532 I2C: SDA=43 SCL=44 (also the UART0 pins; GPS/UART defaults share them)
++; RF 1-pin : TX=14 RX=16 (shared with CC1101 GDO0 / NRF24 CE: use one at a time)
++; SD card  : not wired
++; Pins 14-18 and 21 are on the bottom pads of most Super Mini boards: check yours.
++; ---------------------------------------------------------------------------------
++
++[env:Aether-Mini]
++board = esp32s3
++board_build.arduino.memory_type = qio_qspi
++board_build.partitions = custom_4Mb_full.csv
++board_upload.flash_size = 4MB
++board_upload.maximum_size = 4194304
++build_src_filter = ${env.build_src_filter} +<../boards/Aether-Mini>
++build_flags =
++	${env.build_flags}
++	-Iboards/Aether-Mini
++
++	; ==================== Framework Control Flags ====================
++	-DCORE_DEBUG_LEVEL=0  ; Arduino core log verbosity (0=none .. 5=verbose)
++	-DARDUINO_USB_CDC_ON_BOOT=1  ; Serial over native USB-CDC (frees UART0 pins 43/44)
++	-DARDUINO_USB_MODE=1  ; ESP32-S3 USB peripheral mode (1 = USB-OTG/CDC)
++	-DBOARD_HAS_PSRAM=1  ; Board has PSRAM populated
++	-DDISABLE_ALL_LIBRARY_WARNINGS  ; Silence third-party library compiler warnings
++
++	; ==================== Feature gates ====================
++	-DUSB_as_HID=1  ; Can run USB as HID (BadUSB)
++	-DHAS_3_BUTTONS=1  ; Board navigates with exactly 3 physical buttons
++
++	; ==================== Library Flags ====================
++	-D USE_TFT_ESPI=1
++	-DUSER_SETUP_LOADED=1
++	-DUSE_HSPI_PORT=1
++	-DST7789_DRIVER=1
++	-DTFT_WIDTH=172
++	-DTFT_HEIGHT=320
++	-DCGRAM_OFFSET
++	-DTFT_RGB_ORDER=TFT_RGB
++	-DTFT_INVERSION_ON
++	-DTFT_BACKLIGHT_ON=HIGH
++	-DTFT_MISO=1  ; not wired to the panel; routes MISO for the modules sharing this bus
++	-DTFT_MOSI=12
++	-DTFT_SCLK=13
++	-DTFT_CS=3
++	-DTFT_DC=4
++	-DTFT_RST=11
++	-DTFT_BL=2
++	-DTOUCH_CS=-1
++	-DSMOOTH_FONT=1
++	-DSPI_FREQUENCY=40000000
++	-DSPI_READ_FREQUENCY=20000000
++
++	; IRremoteESP8266: restricted protocol set to save flash on 4MB devices
++	-D_IR_ENABLE_DEFAULT_=false
++	-DDECODE_HASH=true
++	-DDECODE_NEC=true
++	-DSEND_NEC=true
++	-DDECODE_SAMSUNG=true
++	-DSEND_SAMSUNG=true
++	-DDECODE_RC5=true
++	-DSEND_RC5=true
++	-DDECODE_RC6=true
++	-DSEND_RC6=true
++	-DDECODE_LG=true
++	-DSEND_LG=true
++	-DDECODE_SONY=true
++	-DSEND_SONY=true
++	-DSEND_PANASONIC=true
++	-DDECODE_PANASONIC=true
++	-DSEND_RAW=true
++
++	; ==================== Environment Flags ====================
++	-DDEVICE_NAME='"Aether-Mini"'
++	-DROTATION=1
++	-DBTN_ALIAS='"Select"'
++
++	; Infrared pins offered in the menu (first entry is the default)
++	-DIR_TX_PINS='{{"Pin 7", 7}, {"Pin 6", 6}}'
++	-DIR_RX_PINS='{{"Pin 6", 6}, {"Pin 7", 7}}'
++
++	; Radio Frequency (one pin modules) pins offered in the menu
++	-DRF_TX_PINS='{{"Pin 14", 14}, {"Pin 16", 16}}'
++	-DRF_RX_PINS='{{"Pin 16", 16}, {"Pin 14", 14}}'
++
++	; Deep sleep wake-up (SELECT button)
++	-DDEEPSLEEP_WAKEUP_PIN=9
++	-DDEEPSLEEP_PIN_ACT=LOW
++
++	; NOTE: no ANALOG_BAT_PIN / GAUGE_* flag on purpose -> getBattery() returns 0 and
++	; drawStatusBar() hides the battery indicator.
++
++lib_deps =
++	${env.lib_deps}
+diff --git a/boards/Aether-Mini/interface.cpp b/boards/Aether-Mini/interface.cpp
+new file mode 100644
+index 0000000..a896939
+--- /dev/null
++++ b/boards/Aether-Mini/interface.cpp
+@@ -0,0 +1,171 @@
++/*
++ * Aether-Mini
++ * ESP32-S3 Super Mini + ST7789 172x320 + 3 buttons.
++ *   - TFT, CC1101, NRF24L01 and W5500 share one SPI bus (SCK 13, MOSI 12, MISO 1)
++ *   - PN532 on I2C (SDA 43, SCL 44)
++ *   - no SD card, no battery indicator
++ *
++ * The full pin map is documented at the top of Aether-Mini.ini
++ */
++
++#include "core/powerSave.h"
++#include "core/utils.h"
++#include "hal/bright/bright.h"
++#include "hal/device.h"
++#include "hal/inputs/buttons.h"
++#include <Arduino.h>
++#include <globals.h>
++#include <interface.h>
++
++// ---------------- Shared SPI bus ----------------
++#define PIN_SPI_SCK 13
++#define PIN_SPI_MOSI 12
++#define PIN_SPI_MISO 1
++
++// ---------------- Chip selects (all share the SPI bus above) ----------------
++#define PIN_CC1101_CS 5
++#define PIN_NRF24_CS 15
++#define PIN_W5500_CS 17
++
++// ---------------- External modules ----------------
++#define PIN_CC1101_GDO0 14
++#define PIN_NRF24_CE 16
++#define PIN_W5500_INT 18
++#define PIN_W5500_RST 21
++#define PIN_PN532_SDA 43
++#define PIN_PN532_SCL 44
++#define PIN_IR_TX 7
++#define PIN_IR_RX 6
++#define PIN_RF_TX 14
++#define PIN_RF_RX 16
++#define PIN_UART_RX 44
++#define PIN_UART_TX 43
++
++// ---------------- Buttons (active LOW) ----------------
++#define PIN_BTN_PREV 10
++#define PIN_BTN_SEL 9
++#define PIN_BTN_NEXT 8
++
++// btn1 = PREV, btn2 = NEXT, btn3 = SELECT (PREV + NEXT together = ESC)
++static DeviceButtons buttonsCfg() { return DeviceButtons{PIN_BTN_PREV, PIN_BTN_NEXT, PIN_BTN_SEL}; }
++
++/***************************************************************************************
++** Function name: _setup_gpio()
++** Location: main.cpp
++** Description:   initial setup for the device
++***************************************************************************************/
++void _setup_gpio() {
++    bruceConfigPins.rotation = 1;
++
++    // Keep every chip select on the shared SPI bus HIGH so no device listens by accident
++    const uint8_t csPins[] = {TFT_CS, PIN_CC1101_CS, PIN_NRF24_CS, PIN_W5500_CS};
++    for (uint8_t cs : csPins) {
++        pinMode(cs, OUTPUT);
++        digitalWrite(cs, HIGH);
++    }
++
++    hal_buttons_init(buttonsCfg(), 3);
++
++    // ---- Shared SPI bus devices ----
++    // Board's default/generic SPI bus (used by drivers without their own bus, e.g. RC522-SPI)
++    bruceConfigPins.outer_bus = {
++        (gpio_num_t)PIN_SPI_SCK, (gpio_num_t)PIN_SPI_MISO, (gpio_num_t)PIN_SPI_MOSI, GPIO_NUM_NC
++    };
++    // PN532 is used over I2C; the SPI preset is kept on the shared bus without a chip select
++    bruceConfigPins.PN532_bus = {
++        (gpio_num_t)PIN_SPI_SCK, (gpio_num_t)PIN_SPI_MISO, (gpio_num_t)PIN_SPI_MOSI, GPIO_NUM_NC
++    };
++    // No SD card wired: an unset SCK makes setupSdCard() skip the mount
++    bruceConfigPins.SDCARD_bus = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
++    bruceConfigPins.CC1101_bus = {
++        (gpio_num_t)PIN_SPI_SCK,
++        (gpio_num_t)PIN_SPI_MISO,
++        (gpio_num_t)PIN_SPI_MOSI,
++        (gpio_num_t)PIN_CC1101_CS,
++        (gpio_num_t)PIN_CC1101_GDO0,
++        GPIO_NUM_NC
++    }; // sck,miso,mosi,cs,gdo0,gdo2
++    bruceConfigPins.NRF24_bus = {
++        (gpio_num_t)PIN_SPI_SCK,
++        (gpio_num_t)PIN_SPI_MISO,
++        (gpio_num_t)PIN_SPI_MOSI,
++        (gpio_num_t)PIN_NRF24_CS,
++        (gpio_num_t)PIN_NRF24_CE
++    }; // sck,miso,mosi,cs(ss),ce
++#if !defined(LITE_VERSION)
++    bruceConfigPins.W5500_bus = {
++        (gpio_num_t)PIN_SPI_SCK,
++        (gpio_num_t)PIN_SPI_MISO,
++        (gpio_num_t)PIN_SPI_MOSI,
++        (gpio_num_t)PIN_W5500_CS,
++        (gpio_num_t)PIN_W5500_INT,
++        (gpio_num_t)PIN_W5500_RST
++    }; // sck,miso,mosi,cs,int,rst
++#endif
++
++    // ---- I2C (PN532) ----
++    bruceConfigPins.i2c_bus = {(gpio_num_t)PIN_PN532_SDA, (gpio_num_t)PIN_PN532_SCL}; // sda, scl
++
++    // ---- IR / one-pin RF ----
++    bruceConfigPins.irTx = PIN_IR_TX;
++    bruceConfigPins.irRx = PIN_IR_RX;
++    bruceConfigPins.rfTx = PIN_RF_TX;
++    bruceConfigPins.rfRx = PIN_RF_RX;
++
++    // ---- UART / GPS / BadUSB (share 43/44 with the PN532: remap in Config > Set Device pins) ----
++    bruceConfigPins.uart_bus = {(gpio_num_t)PIN_UART_RX, (gpio_num_t)PIN_UART_TX};   // rx, tx
++    bruceConfigPins.gps_bus = {(gpio_num_t)PIN_UART_RX, (gpio_num_t)PIN_UART_TX};    // rx, tx
++    bruceConfigPins.badusb_bus = {(gpio_num_t)PIN_UART_RX, (gpio_num_t)PIN_UART_TX}; // rx, tx (CH9329)
++
++    // ---- Default modules ----
++    bruceConfigPins.rfModule = CC1101_SPI_MODULE;
++    bruceConfigPins.rfidModule = PN532_I2C_MODULE;
++}
++
++/***************************************************************************************
++** Function name: _post_setup_gpio()
++** Location: main.cpp
++** Description:   second stage gpio setup after the TFT is initialized
++***************************************************************************************/
++void _post_setup_gpio() {
++    // Backlight control via PWM (must be after TFT init)
++    hal_bright_attach(TFT_BL);
++    hal_bright_set(TFT_BL, 100);
++
++    bruceConfigPins.gpsBaudrate = 9600;
++}
++
++/*********************************************************************
++** Function: setBrightness
++** location: settings.cpp
++** set brightness value
++**********************************************************************/
++void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
++
++/*********************************************************************
++** Function: InputHandler
++** Handles the variables PrevPress, NextPress, SelPress, AnyKeyPress and EscPress
++**********************************************************************/
++void InputHandler(void) { hal_buttons_poll_3(buttonsCfg()); }
++
++/*********************************************************************
++** Function: powerOff
++** location: mykeyboard.cpp
++** Turns off the device (deep sleep, wakes up with the SELECT button)
++**********************************************************************/
++void powerOff() {
++    hal_bright_set(TFT_BL, 0);
++    tft.writecommand(0x10); // SLPIN
++    esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_SEL, LOW);
++    esp_deep_sleep_start();
++}
++
++/*********************************************************************
++** Function: checkReboot
++** location: mykeyboard.cpp
++** Btn logic to turn off the device (name is odd btw)
++**********************************************************************/
++void checkReboot() {}
++
++// No getBattery()/isCharging() override on purpose: without ANALOG_BAT_PIN / GAUGE_* the core
++// returns 0 and drawStatusBar() hides the battery indicator.
