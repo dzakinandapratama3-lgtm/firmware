@@ -1,0 +1,31 @@
+diff --git a/boards/Aether-Board/interface.cpp b/boards/Aether-Board/interface.cpp
+index decb9d5..8780224 100644
+--- a/boards/Aether-Board/interface.cpp
++++ b/boards/Aether-Board/interface.cpp
+@@ -154,7 +154,7 @@ void _setup_gpio() {
+     bruceConfigPins.rfModule = CC1101_SPI_MODULE;
+     bruceConfigPins.rfidModule = PN532_I2C_MODULE;
+ 
+-    bruceConfig.colorInverted = 0;
++    bruceConfig.colorInverted = 1;
+ 
+     // ---- Touch FT6336U ----
+     if (!hal_touch_init(touchCfg(), FT6336U_ADDR)) { Serial.println("Touch IC not Started"); }
+@@ -170,15 +170,10 @@ void _post_setup_gpio() {
+     hal_bright_attach(TFT_BL);
+     hal_bright_set(TFT_BL, 100);
+ 
+-    // TFT_INVERSION_ON sends INVON during init: keep bruceConfig in sync so a saved
+-    // bruceConf.json can't flip the colors.
+-#ifdef TFT_INVERSION_ON
+-    bruceConfig.colorInverted = 0;
+-    tft.invertDisplay(0);
+-#else
++    // Colors are forced to INVERTED on every boot (INVON). A saved bruceConf.json can't change it.
++    // To get normal colors again: set both values to 0 (here and in _setup_gpio).
+     bruceConfig.colorInverted = 1;
+     tft.invertDisplay(1);
+-#endif
+ 
+     bruceConfigPins.gpsBaudrate = 9600;
+ }
