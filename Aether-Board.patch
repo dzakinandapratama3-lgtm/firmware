@@ -6,8 +6,8 @@ index decb9d5..8780224 100644
      bruceConfigPins.rfModule = CC1101_SPI_MODULE;
      bruceConfigPins.rfidModule = PN532_I2C_MODULE;
  
--    bruceConfig.colorInverted = 0;
-+    bruceConfig.colorInverted = 1;
+-    bruceConfig.colorInverted = 1;
++    bruceConfig.colorInverted = 0;
  
      // ---- Touch FT6336U ----
      if (!hal_touch_init(touchCfg(), FT6336U_ADDR)) { Serial.println("Touch IC not Started"); }
